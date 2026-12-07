@@ -65,6 +65,16 @@ spec:
                   appNamespace is the namespace where the Training API operand is
                   deployed. Defaults to "opendatahub" when omitted.
                 type: string
+              exposure:
+                default: Route
+                description: |-
+                  exposure controls how the Training API REST surface is reachable.
+                  Route (default): OpenShift Route + oauth-proxy, bearer-token auth
+                  against the cluster identity. Cluster: in-cluster only, no Route.
+                enum:
+                - Route
+                - Cluster
+                type: string
               featureGates:
                 additionalProperties:
                   type: boolean
