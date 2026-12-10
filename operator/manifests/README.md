@@ -1,11 +1,15 @@
 # Operand manifests
 
-This directory will hold the Training API operand manifests (REST service
-deployment, service, route, RBAC) that the operator renders and applies into
-`spec.appNamespace`, following the odh-trainer-operator pattern
-(`/opt/manifests-template` baked into the operator image).
+Kustomize manifests for the Training API operand rendered and applied by
+the operator into `spec.appNamespace`:
 
-Source of truth for the operand is the training-service Helm chart:
-https://github.com/opendatahub-io/training-service
+- `base/`: ServiceAccount, auth-delegator binding for TokenReview, Service,
+  and the Deployment (training-service REST API plus the oauth-proxy sidecar
+  that fronts it). The Service carries the serving-cert annotation so the
+  service CA auto-issues the proxy's TLS secret.
+- `overlays/route/`: adds the OpenShift Route for `spec.exposure: Route`
+  (TLS passthrough to the oauth-proxy). With `spec.exposure: Cluster` only
+  the base is applied and the API is reachable in-cluster only.
 
-To be populated as part of the operand deployment work (RHAI-19131 follow-up).
+Container images are replaced at apply time from the RELATED_IMAGE_
+TRAINING_SERVICE and RELATED_IMAGE_OAUTH_PROXY environment variables.

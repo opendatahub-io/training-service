@@ -7,10 +7,11 @@ WORKDIR /workspace
 COPY go.mod go.sum ./
 RUN go mod download || (sleep 5 && go mod download) || (sleep 10 && go mod download)
 
-# Copy the go source
+# Copy the go source (manifests/ is embedded into the binary via go:embed)
 COPY cmd/ cmd/
 COPY api/ api/
 COPY internal/ internal/
+COPY manifests/ manifests/
 
 # Build
 USER root
@@ -21,9 +22,6 @@ FROM registry.access.redhat.com/ubi9/ubi-minimal:9.8
 
 WORKDIR /
 COPY --from=builder /workspace/manager .
-# Operand manifests are baked into the image once deployOperand is
-# implemented (see internal/controller/trainingservice_controller.go).
-# COPY manifests/ /opt/manifests-template/
 USER 65532:65532
 
 ENTRYPOINT ["/manager"]

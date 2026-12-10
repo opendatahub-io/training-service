@@ -30,6 +30,20 @@ type ServiceResources struct {
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
 }
 
+// ExposureType controls how the Training API REST surface is reachable.
+type ExposureType string
+
+const (
+	// ExposureRoute exposes the API through an OpenShift Route fronted by
+	// the oauth-proxy sidecar. Clients authenticate with their cluster
+	// bearer token (for example `oc whoami -t`). Default.
+	ExposureRoute ExposureType = "Route"
+	// ExposureCluster keeps the API reachable only inside the cluster
+	// (in-cluster consumers such as the dashboard backend). No Route is
+	// created.
+	ExposureCluster ExposureType = "Cluster"
+)
+
 // TrainingServiceSpec defines the desired state of the TrainingService
 // component: the operational configuration of the Training API service
 // deployment owned by this operator.
@@ -46,6 +60,14 @@ type TrainingServiceSpec struct {
 
 	// +optional
 	FeatureGates map[string]bool `json:"featureGates,omitempty"`
+
+	// exposure controls how the Training API REST surface is reachable.
+	// Route (default): OpenShift Route + oauth-proxy, bearer-token auth
+	// against the cluster identity. Cluster: in-cluster only, no Route.
+	// +optional
+	// +kubebuilder:validation:Enum=Route;Cluster
+	// +kubebuilder:default=Route
+	Exposure ExposureType `json:"exposure,omitempty"`
 
 	// +optional
 	Service []ServiceResources `json:"service,omitempty"`

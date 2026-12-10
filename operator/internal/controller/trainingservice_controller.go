@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -53,6 +54,12 @@ type TrainingServiceReconciler struct {
 // +kubebuilder:rbac:groups=components.platform.opendatahub.io,resources=trainingservices,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=components.platform.opendatahub.io,resources=trainingservices/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=components.platform.opendatahub.io,resources=trainingservices/finalizers,verbs=update
+
+// Operand resources owned by the operator in spec.appNamespace.
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=services;serviceaccounts,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=route.openshift.io,resources=routes,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterrolebindings,verbs=get;list;watch;create;update;patch;delete
 
 // SetupWithManager registers the reconciler with the manager.
 func (r *TrainingServiceReconciler) SetupWithManager(mgr ctrl.Manager) error {
@@ -100,7 +107,7 @@ func (r *TrainingServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 	}
 
-	if err := r.deployOperand(ctx, &ts); err != nil {
+	if _, err := r.deployOperand(ctx, &ts); err != nil {
 		setCondition(&ts, degradedCondition, metav1.ConditionTrue, "OperandDeploymentFailed", err.Error())
 		if statusErr := r.Status().Update(ctx, &ts); statusErr != nil {
 			return ctrl.Result{}, fmt.Errorf("updating status: %w", statusErr)
@@ -109,8 +116,25 @@ func (r *TrainingServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{RequeueAfter: requeueIntervalSca}, nil
 	}
 
-	setCondition(&ts, readyCondition, metav1.ConditionFalse, "OperandDeploymentNotImplemented",
-		"operator scaffold: operand deployment is not implemented yet; see deployOperand")
+	// Watch operand availability.
+	operandNamespace := ts.Spec.AppNamespace
+	if operandNamespace == "" {
+		operandNamespace = defaultNamespace
+	}
+	ready, message, err := operandReady(ctx, r, operandNamespace)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("checking operand readiness: %w", err)
+	}
+	if !ready {
+		setCondition(&ts, readyCondition, metav1.ConditionFalse, "OperandDeploymentProgressing", message)
+		setCondition(&ts, degradedCondition, metav1.ConditionFalse, "AsExpected", "")
+		if statusErr := r.Status().Update(ctx, &ts); statusErr != nil {
+			return ctrl.Result{}, fmt.Errorf("updating status: %w", statusErr)
+		}
+		return ctrl.Result{RequeueAfter: requeueIntervalSca}, nil
+	}
+
+	setCondition(&ts, readyCondition, metav1.ConditionTrue, "AsExpected", "operand deployment is available")
 	setCondition(&ts, degradedCondition, metav1.ConditionFalse, "AsExpected", "")
 	if err := r.Status().Update(ctx, &ts); err != nil {
 		return ctrl.Result{}, fmt.Errorf("updating status: %w", err)
@@ -120,17 +144,11 @@ func (r *TrainingServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 }
 
 // deployOperand applies the training-service operand (REST API
-// deployment, service, route, RBAC) into spec.appNamespace.
-//
-// SCAFFOLD NOTE: this is the seam where operand deployment plugs in.
-// The intended approach, following the odh-trainer-operator pattern:
-// render the manifests from /opt/manifests-template (baked into the
-// operator image from manifests/base) with the container image replaced
-// by the RELATED_IMAGE_TRAINING_SERVICE env var, then apply and own
-// them via server-side apply, watching the Deployment for readiness.
-func (r *TrainingServiceReconciler) deployOperand(ctx context.Context, ts *componentsv1alpha1.TrainingService) error {
-	// TODO(RHAI-19131): implement operand deployment.
-	return nil
+// deployment with oauth-proxy sidecar, service, Route when
+// spec.exposure is Route, RBAC) into spec.appNamespace via
+// server-side apply. See operand.go for the rendering pipeline.
+func (r *TrainingServiceReconciler) deployOperand(ctx context.Context, ts *componentsv1alpha1.TrainingService) (*appsv1.Deployment, error) {
+	return r.applyOperand(ctx, ts)
 }
 
 // cleanupOperand removes the operand resources owned by this CR.
