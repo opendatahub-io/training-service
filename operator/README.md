@@ -137,6 +137,7 @@ side of that integration.
 
 ```bash
 make manifests generate  # generated CRDs, RBAC and deepcopy methods
+make test-unit           # cluster-free unit tests with the race detector (requires a C compiler)
 make test                # unit tests and envtest lifecycle/RBAC checks
 make lint
 make helm-lint           # both charts

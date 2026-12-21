@@ -2,8 +2,10 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -31,6 +34,7 @@ const (
 	degradedCondition                               = fwapi.ConditionTypeDegraded
 	provisioningCondition       fwapi.ConditionType = "ProvisioningSucceeded"
 	reconcileInterval                               = 30 * time.Second
+	failedPhase                                     = "Failed"
 )
 
 type TrainingServiceReconciler struct {
@@ -90,6 +94,8 @@ func (r *TrainingServiceReconciler) configRequests(_ context.Context, obj client
 	return nil
 }
 
+// Reconcile applies the operand chart and reports readiness, or removes owned
+// installation resources when the TrainingService is deleted.
 func (r *TrainingServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var ts components.TrainingService
 	if err := r.Get(ctx, req.NamespacedName, &ts); err != nil {
@@ -146,7 +152,10 @@ func (r *TrainingServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 	}
 	if err := r.applyObjects(ctx, &ts, objects); err != nil {
-		return r.failed(ctx, before, &ts, "OperandDeploymentFailed", err)
+		// Avoid copying a raw apply error, which can include resource contents, into status.
+		log.FromContext(ctx).Info("Operand deployment failed; retrying", "errorType", fmt.Sprintf("%T", err))
+		return r.failed(ctx, before, &ts, "OperandDeploymentFailed",
+			errors.New("training service operand deployment failed; the operator will retry"))
 	}
 	done, err := r.prune(ctx, &ts, desired)
 	if err != nil {
@@ -184,7 +193,7 @@ func (r *TrainingServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 }
 
 func (r *TrainingServiceReconciler) failed(ctx context.Context, before, ts *components.TrainingService, reason string, failure error) (ctrl.Result, error) {
-	ts.Status.Phase, ts.Status.Endpoint = "Failed", ""
+	ts.Status.Phase, ts.Status.Endpoint = failedPhase, ""
 	setCondition(ts, readyCondition, metav1.ConditionFalse, reason, failure.Error())
 	setCondition(ts, provisioningCondition, metav1.ConditionFalse, reason, failure.Error())
 	setCondition(ts, degradedCondition, metav1.ConditionTrue, reason, failure.Error())
@@ -238,16 +247,23 @@ func removeFinalizer(ts *components.TrainingService) bool {
 }
 
 func setCondition(ts *components.TrainingService, kind fwapi.ConditionType, status metav1.ConditionStatus, reason, message string) {
-	for i := range ts.Status.Conditions {
-		condition := &ts.Status.Conditions[i]
-		if condition.Type != string(kind) {
-			continue
+	conditions := ts.Status.Conditions
+	matchesType := func(condition fwapi.Condition) bool { return condition.Type == string(kind) }
+	if i := slices.IndexFunc(conditions, matchesType); i >= 0 {
+		// Keep the first condition's transition history and drop stale duplicates.
+		tail := slices.DeleteFunc(conditions[i+1:], matchesType)
+		length := i + 1 + len(tail)
+		condition := &conditions[i]
+		if condition.Status == status && condition.Reason == reason && condition.Message == message &&
+			condition.ObservedGeneration == ts.Generation && length == len(conditions) {
+			return
 		}
 		if condition.Status != status {
 			condition.LastTransitionTime = metav1.Now()
 		}
 		condition.Status, condition.Reason, condition.Message = status, reason, message
 		condition.ObservedGeneration = ts.Generation
+		ts.Status.Conditions = conditions[:length]
 		return
 	}
 	ts.Status.Conditions = append(ts.Status.Conditions, fwapi.Condition{Type: string(kind), Status: status, Reason: reason, Message: message, ObservedGeneration: ts.Generation, LastTransitionTime: metav1.Now()})

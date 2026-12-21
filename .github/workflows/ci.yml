@@ -13,9 +13,9 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           enable-cache: true
 
@@ -47,8 +47,8 @@ jobs:
         with:
           version: v3.19.0
 
-      - name: Unit tests
-        run: uv run pytest
+      - name: Python unit tests
+        run: uv run --locked pytest tests/unit
 
       - name: Lint Helm chart
         run: make helm-lint
@@ -62,8 +62,10 @@ jobs:
       run:
         working-directory: operator
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: "1.26.x"
           cache-dependency-path: operator/go.sum
@@ -72,6 +74,8 @@ jobs:
           version: v3.19.0
       - name: Lint operator
         run: make lint
+      - name: Go operator unit tests
+        run: make test-unit
       - name: Test operator lifecycle and permissions
         run: make test
       - name: Build operator

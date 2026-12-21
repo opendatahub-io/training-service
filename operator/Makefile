@@ -48,8 +48,12 @@ fmt: ## Run go fmt against code.
 vet: ## Run go vet against code.
 	go vet ./...
 
+.PHONY: test-unit
+test-unit: ## Run cluster-free Go unit tests with the race detector.
+	KUBEBUILDER_ASSETS= go test -race -count=1 ./api/... ./cmd/... ./internal/... ./test/support/...
+
 .PHONY: test
-test: manifests generate fmt vet setup-envtest ## Run tests.
+test: manifests generate fmt vet setup-envtest ## Run the development suite with envtest and coverage.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v /e2e | grep -v '/cmd$$' | grep -v '/test/') -coverprofile cover.out
 
 ##@ Live E2E
