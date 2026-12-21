@@ -2,7 +2,9 @@
 IMG ?= quay.io/opendatahub/odh-training-service-operator:odh-stable
 
 # Namespace the operator is deployed to.
-NAMESPACE ?= training-service-operator-system
+NAMESPACE ?= opendatahub
+OPERATOR_CHART := charts/training-service-operator
+HELM ?= helm
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -32,7 +34,7 @@ help: ## Display this help.
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
-	$(CONTROLLER_GEN) rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
+	$(CONTROLLER_GEN) rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=$(OPERATOR_CHART)/files/crds output:rbac:artifacts:config=$(OPERATOR_CHART)/files/rbac
 
 .PHONY: generate
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
@@ -48,11 +50,33 @@ vet: ## Run go vet against code.
 
 .PHONY: test-unit
 test-unit: ## Run cluster-free Go unit tests with the race detector.
-	go test -race -count=1 ./api/... ./cmd/... ./internal/...
+	KUBEBUILDER_ASSETS= go test -race -count=1 ./api/... ./cmd/... ./internal/... ./test/support/...
 
 .PHONY: test
 test: manifests generate fmt vet setup-envtest ## Run the development suite with envtest and coverage.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v /e2e | grep -v '/cmd$$' | grep -v '/test/') -coverprofile cover.out
+
+##@ Live E2E
+UV ?= uv
+E2E_ARGS ?= tests/e2e/test_service.py::test_list_jobs tests/e2e/test_service.py::test_bearer_token_required \
+ tests/e2e/test_algorithm_discovery.py::test_compact_catalog_matches_configured_runtime \
+ tests/e2e/test_queues.py::test_queue_discovery tests/e2e/test_submissions.py
+GO_E2E_ARGS ?=
+
+.PHONY: test-e2e test-e2e-operator test-e2e-api test-e2e-disposable test-e2e-upgrade-pre test-e2e-upgrade-post
+test-e2e: test-e2e-operator test-e2e-api ## Verify installed RHOAI foundation and submission API.
+
+test-e2e-operator: ## Read-only checks of the installed module.
+	TRAINING_SERVICE_E2E_MODE=installed go test ./test/e2e -v -count=1 -timeout 30m $(GO_E2E_ARGS)
+
+test-e2e-api: ## Run existing pytest cases directly against the published endpoint.
+	cd .. && $(UV) run --locked pytest --operator-api $(E2E_ARGS)
+
+test-e2e-disposable: ## Destructive: standalone operator without a platform-managed singleton only.
+	TRAINING_SERVICE_E2E_MODE=disposable go test ./test/e2e -v -count=1 -timeout 60m $(GO_E2E_ARGS)
+
+test-e2e-upgrade-pre test-e2e-upgrade-post: test-e2e-upgrade-%: ## Read-only upgrade checks.
+	TRAINING_SERVICE_E2E_MODE=$* go test ./test/e2e/upgrade/$* -v -count=1 -timeout 15m
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
@@ -68,14 +92,14 @@ build: manifests generate fmt vet ## Build manager binary.
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
-	go run ./cmd/main.go
+	go run ./cmd/main.go --operand-chart-path=../charts/training-service $(ARGS)
 
 .PHONY: docker-build
-docker-build: ## Build docker image with the manager.
-	$(CONTAINER_TOOL) build -t ${IMG} .
+docker-build: ## Build the operator image with Podman.
+	$(CONTAINER_TOOL) build -f $(CURDIR)/Dockerfile -t ${IMG} ..
 
 .PHONY: docker-push
-docker-push: ## Push docker image with the manager.
+docker-push: ## Push the operator image with Podman.
 	$(CONTAINER_TOOL) push ${IMG}
 
 ##@ Deployment
@@ -85,21 +109,27 @@ ifndef ignore-not-found
 endif
 
 .PHONY: install
-install: manifests kustomize ## Install CRDs into the K8s cluster specified in ~/.kube/config.
-	$(KUSTOMIZE) build config/crd | $(KUBECTL) apply -f -
+install: manifests ## Render and install the module CRD using Helm.
+	$(HELM) template training-service-operator $(OPERATOR_CHART) --namespace $(NAMESPACE) --show-only templates/crd.yaml | $(KUBECTL) apply -f -
 
 .PHONY: uninstall
-uninstall: manifests kustomize ## Uninstall CRDs from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
-	$(KUSTOMIZE) build config/crd | $(KUBECTL) delete --ignore-not-found=$(ignore-not-found) -f -
+uninstall: manifests ## Explicitly remove the CRD after all TrainingService CRs have been deleted.
+	@test -z "$$($(KUBECTL) get trainingservices.components.platform.opendatahub.io -o name)" || { echo "Delete TrainingService CRs and wait for cleanup first"; exit 1; }
+	$(HELM) template training-service-operator $(OPERATOR_CHART) --namespace $(NAMESPACE) --show-only templates/crd.yaml | $(KUBECTL) delete --ignore-not-found=$(ignore-not-found) -f -
 
 .PHONY: deploy
-deploy: manifests kustomize ## Deploy controller to the K8s cluster specified in ~/.kube/config.
-	echo "TRAINING_SERVICE_OPERATOR_IMAGE=${IMG}" > config/default/params.env
-	$(KUSTOMIZE) build config/default | $(KUBECTL) apply -f -
+deploy: manifests ## Render and deploy the operator Helm chart; namespace must exist.
+	$(HELM) template training-service-operator $(OPERATOR_CHART) --namespace $(NAMESPACE) --set-string image=$(IMG) | $(KUBECTL) apply -f -
 
 .PHONY: undeploy
-undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
-	$(KUSTOMIZE) build config/default | $(KUBECTL) delete --ignore-not-found=$(ignore-not-found) -f -
+undeploy: ## Remove the operator Helm resources after module finalization; retain the CRD.
+	@test -z "$$($(KUBECTL) get trainingservices.components.platform.opendatahub.io -o name)" || { echo "Delete TrainingService CRs and wait for cleanup first"; exit 1; }
+	$(HELM) template training-service-operator $(OPERATOR_CHART) --namespace $(NAMESPACE) --set crds.install=false | $(KUBECTL) delete --ignore-not-found=$(ignore-not-found) -f -
+
+.PHONY: helm-lint
+helm-lint: manifests ## Validate both installation and operand charts.
+	$(HELM) lint $(OPERATOR_CHART)
+	$(HELM) lint ../charts/training-service
 
 ##@ Dependencies
 
@@ -110,24 +140,17 @@ $(LOCALBIN):
 
 ## Tool Binaries
 KUBECTL ?= kubectl
-KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 
 ## Tool Versions
-KUSTOMIZE_VERSION ?= v5.6.0
 CONTROLLER_TOOLS_VERSION ?= v0.18.0
 #ENVTEST_VERSION is the version of controller-runtime release branch to fetch the envtest setup script (i.e. release-0.20)
 ENVTEST_VERSION ?= $(shell go list -m -f "{{ .Version }}" sigs.k8s.io/controller-runtime | awk -F'[v.]' '{printf "release-%d.%d", $$2, $$3}')
 #ENVTEST_K8S_VERSION is the version of Kubernetes to use for setting up ENVTEST binaries (i.e. 1.31)
-ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -F'[v.]' '{printf "1.%d", $$3}')
+ENVTEST_K8S_VERSION ?= 1.34.1
 GOLANGCI_LINT_VERSION ?= v2.13.0
-
-.PHONY: kustomize
-kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
-$(KUSTOMIZE): $(LOCALBIN)
-	$(call go-install-tool,$(KUSTOMIZE),sigs.k8s.io/kustomize/kustomize/v5,$(KUSTOMIZE_VERSION))
 
 .PHONY: controller-gen
 controller-gen: $(CONTROLLER_GEN) ## Download controller-gen locally if necessary.

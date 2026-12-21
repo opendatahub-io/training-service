@@ -23,7 +23,7 @@ jobs:
         run: uv python install 3.11
 
       - name: Generate FastAPI server
-        run: make generate-server CONTAINER_RUNTIME=docker
+        run: make generate-server CONTAINER_RUNTIME=podman
 
       - name: Check generated API is current
         run: |
@@ -56,23 +56,33 @@ jobs:
       - name: Render Helm manifests
         run: make helm-template
 
-  operator-unit-tests:
+  operator:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: operator
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version-file: operator/go.mod
+          go-version: "1.26.x"
           cache-dependency-path: operator/go.sum
-
-      - name: Vet Go operator
-        run: make -C operator vet
-
-      - name: Lint Go operator
-        run: make -C operator lint
-
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5
+        with:
+          version: v3.19.0
+      - name: Lint operator
+        run: make lint
       - name: Go operator unit tests
-        run: make -C operator test-unit
+        run: make test-unit
+      - name: Test operator lifecycle and permissions
+        run: make test
+      - name: Build operator
+        run: make build
+      - name: Validate both Helm charts
+        run: make helm-lint
+      - name: Check generated APIs and manifests
+        run: |
+          git diff --exit-code -- api charts/training-service-operator/files
+          test -z "$(git status --porcelain --untracked-files=all -- api charts/training-service-operator/files)"
