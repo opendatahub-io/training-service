@@ -26,9 +26,9 @@ spec:
   - name: output-image
     value: quay.io/opendatahub/odh-training-service-operator:odh-stable
   - name: dockerfile
-    value: operator/Dockerfile
+    value: Dockerfile
   - name: path-context
-    value: .
+    value: operator
   pipelineRef:
     resolver: git
     params:
