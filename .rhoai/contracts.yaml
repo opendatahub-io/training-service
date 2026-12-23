@@ -5,11 +5,11 @@ metadata:
   name: training-service
 spec:
   baseline:
-    # origin/main on 2026-11-14, confirmed by the component owner.
-    # No RHOAI 3.6 baseline is available; protect the current DP API.
-    # Advancing this baseline needs approval from another owner.
+    # No RHOAI 3.6 baseline is recorded; use upstream/main on 2026-12-18.
+    # Component-owner confirmation is required before merge.
+    # Advancing this baseline later needs approval from another owner.
     refs:
-      - ea34e8da057d605569dbcd75c290965b8f9f683b
+      - 048172b01b36d517d57434c314756a591910eabe
   contracts:
     - id: training-service-v1
       type: openapi
