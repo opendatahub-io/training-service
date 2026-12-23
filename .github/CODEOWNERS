@@ -1,0 +1,4 @@
+# API contract policies and baselines need a component owner's review.
+/.rhoai/                            @efazal
+/.github/workflows/api-contract.yml @efazal
+/.github/CODEOWNERS                 @efazal

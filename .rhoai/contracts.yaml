@@ -1,0 +1,25 @@
+# Training API provider contract (RHOAIENG-103987).
+apiVersion: contracts.rhoai.io/v1alpha1
+kind: ContractSet
+metadata:
+  name: training-service
+spec:
+  baseline:
+    # No RHOAI 3.6 baseline is recorded; use upstream/main on 2026-12-18.
+    # Component-owner confirmation is required before merge.
+    # Advancing this baseline later needs approval from another owner.
+    refs:
+      - 048172b01b36d517d57434c314756a591910eabe
+  contracts:
+    - id: training-service-v1
+      type: openapi
+      declaredArtifact: docs/api/openapi.yaml
+      # Includes the /api/v1 server base path and all six path templates.
+      matchPath: "^/api/v1(/|$)"
+      policy:
+        oasdiffVersion: "1.33.0"
+        yqVersion: "4.45.1"
+        flattenAllOf: true
+      generator:
+        adapter: openapi.static
+        source: docs/api/openapi.yaml

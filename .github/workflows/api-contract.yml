@@ -1,0 +1,36 @@
+# API contract checks (RHOAIENG-103987).
+# Pin api-contract-tests commit d30fddf2, which includes the ECMAScript schema-pattern fix.
+# The current @latest tag is still v2.2.0 and predates that fix; move to @latest after
+# a release containing the fix is published.
+# Release and upgrade guidance:
+# https://github.com/red-hat-data-services/api-contract-tests/blob/main/docs/releasing.md
+name: API contract
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  api-contract:
+    uses: red-hat-data-services/api-contract-tests/.github/workflows/provider-openapi-check.yml@d30fddf2fd766e59168a59716bf65b23b87217d8
+    with:
+      contract-set: .rhoai/contracts.yaml
+      contract-id: training-service-v1
+      # No RHOAI 3.6 baseline is recorded; use upstream/main on 2026-12-18.
+      # Component-owner confirmation is required before merge.
+      baseline-refs: 048172b01b36d517d57434c314756a591910eabe
+      oasdiff-version: "1.33.0"
+      yq-version: "4.45.1"
+      mode: enforce
+
+  api-contract-coverage:
+    uses: red-hat-data-services/api-contract-tests/.github/workflows/provider-coverage-check.yml@d30fddf2fd766e59168a59716bf65b23b87217d8
+    with:
+      contract-set: .rhoai/contracts.yaml
+      # Same current-main baseline as the compatibility job.
+      baseline-refs: 048172b01b36d517d57434c314756a591910eabe
+      yq-version: "4.45.1"
+      mode: enforce
